@@ -1,6 +1,10 @@
 import csv
 import io
 import re
+import secrets
+import string
+
+import pyzipper
 
 _FORBIDDEN = {
     "insert", "update", "delete", "drop", "alter", "create", "truncate",
@@ -32,3 +36,18 @@ def to_csv(columns, rows) -> bytes:
     writer.writerow(list(columns))
     writer.writerows(rows)
     return buf.getvalue().encode("utf-8")
+
+
+def gen_password(length: int = 20) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def make_zip(csv_bytes: bytes, filename: str, password: str) -> bytes:
+    buf = io.BytesIO()
+    with pyzipper.AESZipFile(
+        buf, "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES
+    ) as zf:
+        zf.setpassword(password.encode("utf-8"))
+        zf.writestr(filename, csv_bytes)
+    return buf.getvalue()
