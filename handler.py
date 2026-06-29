@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -13,6 +14,9 @@ from email.mime.text import MIMEText
 import boto3
 import pg8000.dbapi
 import pyzipper
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
 
 _FORBIDDEN = {
     "insert", "update", "delete", "drop", "alter", "create", "truncate",
@@ -169,3 +173,22 @@ def send_password_email(client, config: Config, password: str) -> None:
         Destinations=list(config.recipients),
         RawMessage={"Data": msg.as_string()},
     )
+
+
+def lambda_handler(event: dict, context=None) -> dict:
+    try:
+        config = load_config(event)
+        guard_select(config.sql)
+        creds = get_db_creds(config.secret_name, config.region)
+        columns, rows = run_query(creds, config.sql)
+        csv_bytes = to_csv(columns, rows)
+        password = gen_password()
+        zip_bytes = make_zip(csv_bytes, config.csv_filename, password)
+        ses = boto3.client("ses", region_name=config.region)
+        send_zip_email(ses, config, zip_bytes)
+        send_password_email(ses, config, password)
+        logger.info("sent report: rows=%d recipients=%s", len(rows), config.recipients)
+        return {"status": "ok", "rows": len(rows)}
+    except Exception:
+        logger.exception("sql-mail-handler failed")
+        raise

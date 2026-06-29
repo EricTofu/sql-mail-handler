@@ -8,6 +8,8 @@ import pyzipper
 from moto import mock_aws
 from unittest.mock import MagicMock, patch
 
+import handler as H
+
 from handler import (
     Config,
     SES_MAX_BYTES,
@@ -193,3 +195,28 @@ def test_send_password_email_recipients_only_no_cc():
     msg = message_from_string(kwargs["RawMessage"]["Data"])
     assert msg["Cc"] is None
     assert "pw123" in msg.get_payload(decode=True).decode()
+
+
+def test_lambda_handler_happy(monkeypatch):
+    monkeypatch.setenv("DB_SECRET_NAME", "db/creds")
+    monkeypatch.setenv("SES_SENDER", "from@x.com")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+
+    monkeypatch.setattr(H, "get_db_creds", lambda *a, **k: {"host": "h"})
+    monkeypatch.setattr(H, "run_query", lambda *a, **k: (["id"], [(1,), (2,)]))
+
+    sent = []
+    fake_ses = MagicMock()
+    fake_ses.send_raw_email.side_effect = lambda **kw: sent.append(kw)
+    monkeypatch.setattr(H.boto3, "client", lambda *a, **k: fake_ses)
+
+    out = H.lambda_handler({"sql": "SELECT id FROM t", "recipients": ["a@x.com"]})
+    assert out == {"status": "ok", "rows": 2}
+    assert len(sent) == 2  # zip email + password email
+
+
+def test_lambda_handler_reraises_on_bad_sql(monkeypatch):
+    monkeypatch.setenv("DB_SECRET_NAME", "db/creds")
+    monkeypatch.setenv("SES_SENDER", "from@x.com")
+    with pytest.raises(ValueError):
+        H.lambda_handler({"sql": "DROP TABLE t", "recipients": ["a@x.com"]})
