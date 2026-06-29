@@ -5,6 +5,7 @@ import boto3
 import pytest
 import pyzipper
 from moto import mock_aws
+from unittest.mock import MagicMock, patch
 
 from handler import (
     gen_password,
@@ -12,6 +13,7 @@ from handler import (
     guard_select,
     load_config,
     make_zip,
+    run_query,
     to_csv,
 )
 
@@ -124,3 +126,24 @@ def test_get_db_creds():
     secret = {"host": "h", "port": 5432, "dbname": "d", "user": "u", "password": "p"}
     client.create_secret(Name="db/creds", SecretString=json.dumps(secret))
     assert get_db_creds("db/creds", "us-east-1") == secret
+
+
+def test_run_query_sets_readonly_and_returns_data():
+    cur = MagicMock()
+    cur.description = [("id",), ("name",)]
+    cur.fetchall.return_value = [(1, "alice")]
+    conn = MagicMock()
+    conn.cursor.return_value = cur
+
+    creds = {"host": "h", "port": 5432, "dbname": "d", "user": "u", "password": "p"}
+    with patch("handler.pg8000") as pg:
+        pg.dbapi.connect.return_value = conn
+        cols, rows = run_query(creds, "SELECT id, name FROM t")
+
+    pg.dbapi.connect.assert_called_once()
+    executed = [c.args[0] for c in cur.execute.call_args_list]
+    assert "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY" in executed
+    assert "SELECT id, name FROM t" in executed
+    assert cols == ["id", "name"]
+    assert rows == [(1, "alice")]
+    conn.close.assert_called_once()

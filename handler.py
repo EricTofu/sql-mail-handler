@@ -8,6 +8,7 @@ import string
 from dataclasses import dataclass
 
 import boto3
+import pg8000.dbapi
 import pyzipper
 
 _FORBIDDEN = {
@@ -105,3 +106,22 @@ def get_db_creds(secret_name: str, region: str) -> dict:
     client = boto3.client("secretsmanager", region_name=region)
     resp = client.get_secret_value(SecretId=secret_name)
     return json.loads(resp["SecretString"])
+
+
+def run_query(creds: dict, sql: str):
+    conn = pg8000.dbapi.connect(
+        host=creds["host"],
+        port=int(creds.get("port", 5432)),
+        database=creds["dbname"],
+        user=creds["user"],
+        password=creds["password"],
+    )
+    try:
+        cur = conn.cursor()
+        cur.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        cur.execute(sql)
+        columns = [d[0] for d in cur.description]
+        rows = cur.fetchall()
+        return columns, rows
+    finally:
+        conn.close()
