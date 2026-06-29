@@ -1,0 +1,106 @@
+# sql-mail-handler
+
+An AWS Lambda (Python 3.12) that runs a **read-only** SQL query against
+PostgreSQL, exports the results to a **password-protected CSV zip**, and emails
+the zip and its password as **two separate emails** via SES.
+
+Everything — tests, packaging, and Terraform — runs inside podman containers.
+Nothing is installed on the host.
+
+## How it works
+
+```
+event {sql, recipients, cc?, subject?, body?}
+  → validate event + load env config
+  → SELECT-only guard on sql
+  → fetch DB creds from Secrets Manager
+  → pg8000 connect (read-only session), run SELECT
+  → results → CSV (with header)
+  → random password → pyzipper AES-256 zip
+  → size check (zip must be < 10 MB, SES raw limit)
+  → SES email #1: zip attachment → recipients (+cc)
+  → SES email #2: password → recipients (no cc)
+  → return {"status": "ok", "rows": N}
+```
+
+On any failure the handler logs a structured error and re-raises, so the
+invocation fails and surfaces in CloudWatch.
+
+## Invocation event
+
+```json
+{
+  "sql": "SELECT id, name FROM users WHERE active",
+  "recipients": ["alice@example.com", "bob@example.com"],
+  "cc": ["ops@example.com"],
+  "subject": "Active users report",
+  "body": "Here is today's export."
+}
+```
+
+| Field        | Required | Notes                                                        |
+|--------------|----------|--------------------------------------------------------------|
+| `sql`        | yes      | A single `SELECT` (or `WITH … SELECT`) statement.            |
+| `recipients` | yes      | Non-empty list. Receives both the zip and password emails.  |
+| `cc`         | no       | String or list. Falls back to `DEFAULT_CC`. Zip email only.  |
+| `subject`    | no       | Defaults to `"SQL query results"`.                          |
+| `body`       | no       | Defaults to a short notice about the separate password mail. |
+
+## Configuration
+
+### Environment variables (Lambda config)
+
+| Variable         | Required | Description                                  |
+|------------------|----------|----------------------------------------------|
+| `DB_SECRET_NAME` | yes      | Secrets Manager secret name/ARN for DB creds.|
+| `SES_SENDER`     | yes      | Verified SES "From" address.                 |
+| `AWS_REGION`     | no       | Defaults to `us-east-1`.                     |
+| `DEFAULT_CC`     | no       | Comma-separated default CC list.             |
+| `CSV_FILENAME`   | no       | Defaults to `report.csv`.                    |
+
+### Secret JSON (Secrets Manager)
+
+```json
+{
+  "host": "db.example.com",
+  "port": 5432,
+  "dbname": "analytics",
+  "user": "readonly",
+  "password": "••••••"
+}
+```
+
+Use a read-only DB role. The Lambda additionally sets the session to
+`READ ONLY` and guards the SQL, but a read-only role is the strongest safeguard.
+
+## Development
+
+All commands run in containers via the `Makefile`:
+
+```bash
+make test         # build the uv image and run pytest
+make build        # produce dist/function.zip (handler + pg8000 + pyzipper)
+make tf-init      # terraform init   (in infra/, via container)
+make tf-validate  # terraform validate
+make tf-plan      # terraform plan
+make tf-apply     # terraform apply
+```
+
+`boto3` is provided by the Lambda runtime, so only `pg8000` and `pyzipper`
+are bundled into the deployment zip.
+
+## Deploy
+
+1. `make build` to produce `dist/function.zip`.
+2. Provide Terraform variables (`region`, `secret_arn`, `db_secret_name`,
+   `ses_sender`, optional `default_cc`), then `make tf-init && make tf-apply`.
+
+The Terraform config (`infra/main.tf`) creates the Lambda, an IAM role with
+`secretsmanager:GetSecretValue` + `ses:SendRawEmail` + CloudWatch Logs
+permissions, and wires the environment variables.
+
+## Dependencies
+
+- Runtime: `boto3` (AWS), `pg8000` (Postgres), `pyzipper` (AES zip).
+- Dev/test: `pytest`, `moto`. Tests use moto for Secrets Manager and
+  `unittest.mock` for the DB cursor and SES client — no AWS or Postgres needed.
