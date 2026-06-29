@@ -1,0 +1,194 @@
+import csv
+import io
+import json
+import logging
+import os
+import re
+import secrets
+import string
+from dataclasses import dataclass
+from email.mime.application import MIMEApplication
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+
+import boto3
+import pg8000.dbapi
+import pyzipper
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+_FORBIDDEN = {
+    "insert", "update", "delete", "drop", "alter", "create", "truncate",
+    "grant", "revoke", "merge", "call", "copy", "vacuum",
+}
+
+
+def guard_select(sql: str) -> str:
+    """Allow only a single SELECT/WITH statement. Defense in depth; the
+    read-only DB session is the real safeguard. Note: keyword matching is
+    token-based, so a forbidden word inside a string literal is rejected too."""
+    if not sql or not sql.strip():
+        raise ValueError("sql must be a non-empty string")
+    stripped = sql.strip().rstrip(";").strip()
+    if ";" in stripped:
+        raise ValueError("multiple SQL statements are not allowed")
+    tokens = re.findall(r"[a-z_]+", stripped.lower())
+    if not tokens or tokens[0] not in ("select", "with"):
+        raise ValueError("only SELECT (or WITH ... SELECT) queries are allowed")
+    bad = set(tokens) & _FORBIDDEN
+    if bad:
+        raise ValueError(f"forbidden keyword(s) in sql: {', '.join(sorted(bad))}")
+    return stripped
+
+
+def to_csv(columns, rows) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(list(columns))
+    writer.writerows(rows)
+    return buf.getvalue().encode("utf-8")
+
+
+def gen_password(length: int = 20) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def make_zip(csv_bytes: bytes, filename: str, password: str) -> bytes:
+    buf = io.BytesIO()
+    with pyzipper.AESZipFile(
+        buf, "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES
+    ) as zf:
+        zf.setpassword(password.encode("utf-8"))
+        zf.writestr(filename, csv_bytes)
+    return buf.getvalue()
+
+
+@dataclass
+class Config:
+    sql: str
+    recipients: list
+    cc: list
+    subject: str
+    body: str
+    sender: str
+    secret_name: str
+    region: str
+    csv_filename: str
+
+
+def _as_list(value):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [p.strip() for p in value.split(",") if p.strip()]
+    return list(value)
+
+
+def load_config(event: dict) -> Config:
+    sql = event.get("sql")
+    if not sql or not str(sql).strip():
+        raise ValueError("event.sql is required")
+    recipients = event.get("recipients")
+    if not recipients or not isinstance(recipients, list):
+        raise ValueError("event.recipients must be a non-empty list")
+
+    cc = _as_list(event["cc"]) if event.get("cc") else _as_list(os.environ.get("DEFAULT_CC"))
+    return Config(
+        sql=sql,
+        recipients=recipients,
+        cc=cc,
+        subject=event.get("subject") or "SQL query results",
+        body=event.get("body")
+        or "Please find the attached results. The password follows in a separate email.",
+        sender=os.environ["SES_SENDER"],
+        secret_name=os.environ["DB_SECRET_NAME"],
+        region=os.environ.get("AWS_REGION", "us-east-1"),
+        csv_filename=os.environ.get("CSV_FILENAME", "report.csv"),
+    )
+
+
+def get_db_creds(secret_name: str, region: str) -> dict:
+    client = boto3.client("secretsmanager", region_name=region)
+    resp = client.get_secret_value(SecretId=secret_name)
+    return json.loads(resp["SecretString"])
+
+
+def run_query(creds: dict, sql: str):
+    conn = pg8000.dbapi.connect(
+        host=creds["host"],
+        port=int(creds.get("port", 5432)),
+        database=creds["dbname"],
+        user=creds["user"],
+        password=creds["password"],
+    )
+    try:
+        cur = conn.cursor()
+        cur.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+        cur.execute(sql)
+        columns = [d[0] for d in cur.description]
+        rows = cur.fetchall()
+        return columns, rows
+    finally:
+        conn.close()
+
+
+SES_MAX_BYTES = 10 * 1024 * 1024
+
+
+def send_zip_email(client, config: Config, zip_bytes: bytes) -> None:
+    if len(zip_bytes) > SES_MAX_BYTES:
+        raise ValueError(
+            f"zip is {len(zip_bytes)} bytes, exceeds SES limit of {SES_MAX_BYTES}"
+        )
+    msg = MIMEMultipart()
+    msg["Subject"] = config.subject
+    msg["From"] = config.sender
+    msg["To"] = ", ".join(config.recipients)
+    if config.cc:
+        msg["Cc"] = ", ".join(config.cc)
+    msg.attach(MIMEText(config.body))
+    part = MIMEApplication(zip_bytes, _subtype="zip")
+    part.add_header(
+        "Content-Disposition", "attachment", filename=f"{config.csv_filename}.zip"
+    )
+    msg.attach(part)
+    client.send_raw_email(
+        Source=config.sender,
+        Destinations=list(config.recipients) + list(config.cc),
+        RawMessage={"Data": msg.as_string()},
+    )
+
+
+def send_password_email(client, config: Config, password: str) -> None:
+    # Text-only message: a plain MIMEText (not multipart) so the body is the
+    # message payload directly.
+    msg = MIMEText(f"The password for the attached zip is:\n\n{password}\n")
+    msg["Subject"] = f"{config.subject} — password"
+    msg["From"] = config.sender
+    msg["To"] = ", ".join(config.recipients)
+    client.send_raw_email(
+        Source=config.sender,
+        Destinations=list(config.recipients),
+        RawMessage={"Data": msg.as_string()},
+    )
+
+
+def lambda_handler(event: dict, context=None) -> dict:
+    try:
+        config = load_config(event)
+        guard_select(config.sql)
+        creds = get_db_creds(config.secret_name, config.region)
+        columns, rows = run_query(creds, config.sql)
+        csv_bytes = to_csv(columns, rows)
+        password = gen_password()
+        zip_bytes = make_zip(csv_bytes, config.csv_filename, password)
+        ses = boto3.client("ses", region_name=config.region)
+        send_zip_email(ses, config, zip_bytes)
+        send_password_email(ses, config, password)
+        logger.info("sent report: rows=%d recipients=%s", len(rows), config.recipients)
+        return {"status": "ok", "rows": len(rows)}
+    except Exception:
+        logger.exception("sql-mail-handler failed")
+        raise

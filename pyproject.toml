@@ -1,0 +1,16 @@
+[project]
+name = "sql-mail-handler"
+version = "0.1.0"
+description = "Lambda that emails password-protected CSV zips from SQL queries"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3",
+    "pg8000",
+    "pyzipper",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "moto",
+]
