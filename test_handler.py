@@ -120,6 +120,39 @@ def test_load_config_requires_sql_and_recipients(monkeypatch):
         load_config({"sql": "SELECT 1", "recipients": []})
 
 
+def test_load_config_sql_and_recipients_from_env_defaults(monkeypatch):
+    _base_env(monkeypatch)
+    monkeypatch.setenv("DEFAULT_SQL", "SELECT * FROM daily")
+    monkeypatch.setenv("DEFAULT_RECIPIENTS", "a@x.com, b@x.com")
+    cfg = load_config({})
+    assert cfg.sql == "SELECT * FROM daily"
+    assert cfg.recipients == ["a@x.com", "b@x.com"]
+
+
+def test_load_config_subject_and_body_from_env_defaults(monkeypatch):
+    _base_env(monkeypatch)
+    monkeypatch.setenv("DEFAULT_SUBJECT", "Nightly export")
+    monkeypatch.setenv("DEFAULT_BODY", "Attached is the nightly run.")
+    cfg = load_config({"sql": "SELECT 1", "recipients": ["a@x.com"]})
+    assert cfg.subject == "Nightly export"
+    assert cfg.body == "Attached is the nightly run."
+
+
+def test_load_config_event_overrides_env_defaults(monkeypatch):
+    _base_env(monkeypatch)
+    monkeypatch.setenv("DEFAULT_SQL", "SELECT * FROM daily")
+    monkeypatch.setenv("DEFAULT_RECIPIENTS", "default@x.com")
+    monkeypatch.setenv("DEFAULT_SUBJECT", "Default subject")
+    cfg = load_config({
+        "sql": "SELECT 2",
+        "recipients": ["override@x.com"],
+        "subject": "Override subject",
+    })
+    assert cfg.sql == "SELECT 2"
+    assert cfg.recipients == ["override@x.com"]
+    assert cfg.subject == "Override subject"
+
+
 def test_load_config_requires_env(monkeypatch):
     monkeypatch.delenv("SES_SENDER", raising=False)
     monkeypatch.setenv("DB_SECRET_NAME", "db/creds")

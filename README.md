@@ -38,13 +38,21 @@ invocation fails and surfaces in CloudWatch.
 }
 ```
 
-| Field        | Required | Notes                                                        |
-|--------------|----------|--------------------------------------------------------------|
-| `sql`        | yes      | A single `SELECT` (or `WITH … SELECT`) statement.            |
-| `recipients` | yes      | Non-empty list. Receives both the zip and password emails.  |
-| `cc`         | no       | String or list. Falls back to `DEFAULT_CC`. Zip email only.  |
-| `subject`    | no       | Defaults to `"SQL query results"`.                          |
-| `body`       | no       | Defaults to a short notice about the separate password mail. |
+Every field is optional in the event — each falls back to a local (env var)
+default, and the event value overrides the default when present. The handler
+still errors if neither the event nor the environment supplies `sql` or
+`recipients`.
+
+| Field        | Event override | Local default (env var) | Notes                                              |
+|--------------|----------------|-------------------------|----------------------------------------------------|
+| `sql`        | `sql`          | `DEFAULT_SQL`           | A single `SELECT` (or `WITH … SELECT`) statement.  |
+| `recipients` | `recipients`   | `DEFAULT_RECIPIENTS`    | List (event) or comma-separated (env). Both emails.|
+| `cc`         | `cc`           | `DEFAULT_CC`            | String or list. Zip email only.                    |
+| `subject`    | `subject`      | `DEFAULT_SUBJECT`       | Hardcoded fallback `"SQL query results"`.          |
+| `body`       | `body`         | `DEFAULT_BODY`          | Hardcoded fallback notice about the password mail. |
+
+This means the Lambda can run on a schedule (e.g. EventBridge) with an empty
+event `{}` when all defaults are set in the environment.
 
 ## Configuration
 
@@ -55,7 +63,11 @@ invocation fails and surfaces in CloudWatch.
 | `DB_SECRET_NAME` | yes      | Secrets Manager secret name/ARN for DB creds.|
 | `SES_SENDER`     | yes      | Verified SES "From" address.                 |
 | `AWS_REGION`     | no       | Defaults to `us-east-1`.                     |
+| `DEFAULT_SQL`        | no   | Default query when the event omits `sql`.    |
+| `DEFAULT_RECIPIENTS` | no   | Comma-separated default recipient list.      |
 | `DEFAULT_CC`     | no       | Comma-separated default CC list.             |
+| `DEFAULT_SUBJECT`    | no   | Default email subject.                       |
+| `DEFAULT_BODY`       | no   | Default email body.                          |
 | `CSV_FILENAME`   | no       | Defaults to `report.csv`.                    |
 
 ### Secret JSON (Secrets Manager)

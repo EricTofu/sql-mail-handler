@@ -15,6 +15,22 @@ variable "default_cc" {
   type    = string
   default = ""
 }
+variable "default_sql" {
+  type    = string
+  default = ""
+}
+variable "default_recipients" {
+  type    = string
+  default = ""
+}
+variable "default_subject" {
+  type    = string
+  default = ""
+}
+variable "default_body" {
+  type    = string
+  default = ""
+}
 
 provider "aws" {
   region = var.region
@@ -67,9 +83,13 @@ resource "aws_lambda_function" "this" {
 
   environment {
     variables = {
-      DB_SECRET_NAME = var.db_secret_name
-      SES_SENDER     = var.ses_sender
-      DEFAULT_CC     = var.default_cc
+      DB_SECRET_NAME     = var.db_secret_name
+      SES_SENDER         = var.ses_sender
+      DEFAULT_CC         = var.default_cc
+      DEFAULT_SQL        = var.default_sql
+      DEFAULT_RECIPIENTS = var.default_recipients
+      DEFAULT_SUBJECT    = var.default_subject
+      DEFAULT_BODY       = var.default_body
     }
   }
 }

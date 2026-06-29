@@ -87,20 +87,31 @@ def _as_list(value):
 
 
 def load_config(event: dict) -> Config:
-    sql = event.get("sql")
+    # Every event field has a local (env var) default; the event overrides it.
+    sql = event.get("sql") or os.environ.get("DEFAULT_SQL")
     if not sql or not str(sql).strip():
-        raise ValueError("event.sql is required")
+        raise ValueError("sql is required (event.sql or DEFAULT_SQL)")
+
     recipients = event.get("recipients")
-    if not recipients or not isinstance(recipients, list):
-        raise ValueError("event.recipients must be a non-empty list")
+    if recipients is not None and not isinstance(recipients, list):
+        raise ValueError("event.recipients must be a list")
+    if not recipients:
+        recipients = _as_list(os.environ.get("DEFAULT_RECIPIENTS"))
+    if not recipients:
+        raise ValueError(
+            "recipients are required (event.recipients or DEFAULT_RECIPIENTS)"
+        )
 
     cc = _as_list(event["cc"]) if event.get("cc") else _as_list(os.environ.get("DEFAULT_CC"))
     return Config(
         sql=sql,
         recipients=recipients,
         cc=cc,
-        subject=event.get("subject") or "SQL query results",
+        subject=event.get("subject")
+        or os.environ.get("DEFAULT_SUBJECT")
+        or "SQL query results",
         body=event.get("body")
+        or os.environ.get("DEFAULT_BODY")
         or "Please find the attached results. The password follows in a separate email.",
         sender=os.environ["SES_SENDER"],
         secret_name=os.environ["DB_SECRET_NAME"],
