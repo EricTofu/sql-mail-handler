@@ -1,6 +1,6 @@
 import pytest
 
-from handler import guard_select
+from handler import guard_select, to_csv
 
 
 @pytest.mark.parametrize("sql", [
@@ -28,3 +28,13 @@ def test_guard_select_accepts_valid(sql):
 def test_guard_select_rejects_invalid(sql):
     with pytest.raises(ValueError):
         guard_select(sql)
+
+
+def test_to_csv_header_and_rows():
+    out = to_csv(["id", "name"], [(1, "alice"), (2, "bob, jr")])
+    text = out.decode("utf-8")
+    lines = text.splitlines()
+    assert lines[0] == "id,name"
+    assert lines[1] == "1,alice"
+    assert lines[2] == '2,"bob, jr"'  # comma in value is quoted
+    assert isinstance(out, bytes)

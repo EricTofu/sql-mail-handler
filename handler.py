@@ -1,3 +1,5 @@
+import csv
+import io
 import re
 
 _FORBIDDEN = {
@@ -22,3 +24,11 @@ def guard_select(sql: str) -> str:
     if bad:
         raise ValueError(f"forbidden keyword(s) in sql: {', '.join(sorted(bad))}")
     return stripped
+
+
+def to_csv(columns, rows) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(list(columns))
+    writer.writerows(rows)
+    return buf.getvalue().encode("utf-8")
