@@ -4,6 +4,6 @@ set -eu
 rm -rf dist
 mkdir -p dist/pkg
 uv pip install --target dist/pkg pg8000 pyzipper
-cp handler.py dist/pkg/
+cp handler.py default_query.sql dist/pkg/
 python -c "import shutil; shutil.make_archive('dist/function', 'zip', 'dist/pkg')"
 echo "built dist/function.zip"

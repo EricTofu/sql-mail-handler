@@ -43,16 +43,21 @@ default, and the event value overrides the default when present. The handler
 still errors if neither the event nor the environment supplies `sql` or
 `recipients`.
 
-| Field        | Event override | Local default (env var) | Notes                                              |
-|--------------|----------------|-------------------------|----------------------------------------------------|
-| `sql`        | `sql`          | `DEFAULT_SQL`           | A single `SELECT` (or `WITH … SELECT`) statement.  |
-| `recipients` | `recipients`   | `DEFAULT_RECIPIENTS`    | List (event) or comma-separated (env). Both emails.|
-| `cc`         | `cc`           | `DEFAULT_CC`            | String or list. Zip email only.                    |
-| `subject`    | `subject`      | `DEFAULT_SUBJECT`       | Hardcoded fallback `"SQL query results"`.          |
-| `body`       | `body`         | `DEFAULT_BODY`          | Hardcoded fallback notice about the password mail. |
+| Field        | Event override | Local default              | Notes                                              |
+|--------------|----------------|----------------------------|----------------------------------------------------|
+| `sql`        | `sql`          | `default_query.sql` (file) | A single `SELECT` (or `WITH … SELECT`) statement.  |
+| `recipients` | `recipients`   | `DEFAULT_RECIPIENTS` (env) | List (event) or comma-separated (env). Both emails.|
+| `cc`         | `cc`           | `DEFAULT_CC` (env)         | String or list. Zip email only.                    |
+| `subject`    | `subject`      | `DEFAULT_SUBJECT` (env)    | Hardcoded fallback `"SQL query results"`.          |
+| `body`       | `body`         | `DEFAULT_BODY` (env)       | Hardcoded fallback notice about the password mail. |
+
+The default query lives in the bundled **`default_query.sql`** file rather than
+an environment variable, because queries can be long and Lambda caps total
+environment size at 4 KB. Full-line `--` comments in that file are stripped
+before the query runs. Edit the file and rebuild to change the scheduled report.
 
 This means the Lambda can run on a schedule (e.g. EventBridge) with an empty
-event `{}` when all defaults are set in the environment.
+event `{}` when `default_query.sql` and the `DEFAULT_*` env vars are set.
 
 ## Configuration
 
@@ -63,7 +68,6 @@ event `{}` when all defaults are set in the environment.
 | `DB_SECRET_NAME` | yes      | Secrets Manager secret name/ARN for DB creds.|
 | `SES_SENDER`     | yes      | Verified SES "From" address.                 |
 | `AWS_REGION`     | no       | Defaults to `us-east-1`.                     |
-| `DEFAULT_SQL`        | no   | Default query when the event omits `sql`.    |
 | `DEFAULT_RECIPIENTS` | no   | Comma-separated default recipient list.      |
 | `DEFAULT_CC`     | no       | Comma-separated default CC list.             |
 | `DEFAULT_SUBJECT`    | no   | Default email subject.                       |

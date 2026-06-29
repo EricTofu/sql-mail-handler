@@ -78,6 +78,11 @@ class Config:
     csv_filename: str
 
 
+# The default SQL lives in a bundled file rather than an env var: queries can
+# be long and Lambda caps total environment size at 4 KB.
+DEFAULT_SQL_PATH = os.path.join(os.path.dirname(__file__), "default_query.sql")
+
+
 def _as_list(value):
     if value is None:
         return []
@@ -86,11 +91,23 @@ def _as_list(value):
     return list(value)
 
 
+def _default_sql() -> str:
+    try:
+        with open(DEFAULT_SQL_PATH, "r", encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return ""
+    # Drop full-line `--` comments so the remaining statement passes the guard.
+    lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("--")]
+    return "\n".join(lines).strip()
+
+
 def load_config(event: dict) -> Config:
-    # Every event field has a local (env var) default; the event overrides it.
-    sql = event.get("sql") or os.environ.get("DEFAULT_SQL")
+    # Every event field has a local default; the event overrides it. The SQL
+    # default comes from default_query.sql; the rest from DEFAULT_* env vars.
+    sql = event.get("sql") or _default_sql()
     if not sql or not str(sql).strip():
-        raise ValueError("sql is required (event.sql or DEFAULT_SQL)")
+        raise ValueError("sql is required (event.sql or default_query.sql)")
 
     recipients = event.get("recipients")
     if recipients is not None and not isinstance(recipients, list):

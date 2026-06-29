@@ -112,21 +112,42 @@ def test_load_config_default_cc_and_string_cc(monkeypatch):
     assert cfg2.cc == ["one@x.com"]
 
 
-def test_load_config_requires_sql_and_recipients(monkeypatch):
+def test_load_config_requires_sql_and_recipients(monkeypatch, tmp_path):
     _base_env(monkeypatch)
+    # No event sql and no default file -> sql is unavailable.
+    monkeypatch.setattr(H, "DEFAULT_SQL_PATH", str(tmp_path / "missing.sql"))
     with pytest.raises(ValueError):
         load_config({"recipients": ["a@x.com"]})
     with pytest.raises(ValueError):
         load_config({"sql": "SELECT 1", "recipients": []})
 
 
-def test_load_config_sql_and_recipients_from_env_defaults(monkeypatch):
+def test_load_config_sql_from_file_default(monkeypatch, tmp_path):
     _base_env(monkeypatch)
-    monkeypatch.setenv("DEFAULT_SQL", "SELECT * FROM daily")
     monkeypatch.setenv("DEFAULT_RECIPIENTS", "a@x.com, b@x.com")
+    sql_file = tmp_path / "q.sql"
+    # Leading comment lines must be stripped so the result passes guard_select.
+    sql_file.write_text("-- the nightly report\nSELECT * FROM daily_report\n")
+    monkeypatch.setattr(H, "DEFAULT_SQL_PATH", str(sql_file))
     cfg = load_config({})
-    assert cfg.sql == "SELECT * FROM daily"
+    assert cfg.sql == "SELECT * FROM daily_report"
     assert cfg.recipients == ["a@x.com", "b@x.com"]
+    guard_select(cfg.sql)  # the file default must satisfy the guard
+
+
+def test_bundled_default_query_passes_guard():
+    # The query shipped in the repo must be a valid SELECT.
+    sql = H._default_sql()
+    assert sql  # not empty
+    guard_select(sql)
+
+
+def test_load_config_missing_sql_file_raises(monkeypatch, tmp_path):
+    _base_env(monkeypatch)
+    monkeypatch.setenv("DEFAULT_RECIPIENTS", "a@x.com")
+    monkeypatch.setattr(H, "DEFAULT_SQL_PATH", str(tmp_path / "nope.sql"))
+    with pytest.raises(ValueError):
+        load_config({})
 
 
 def test_load_config_subject_and_body_from_env_defaults(monkeypatch):
@@ -138,9 +159,11 @@ def test_load_config_subject_and_body_from_env_defaults(monkeypatch):
     assert cfg.body == "Attached is the nightly run."
 
 
-def test_load_config_event_overrides_env_defaults(monkeypatch):
+def test_load_config_event_overrides_defaults(monkeypatch, tmp_path):
     _base_env(monkeypatch)
-    monkeypatch.setenv("DEFAULT_SQL", "SELECT * FROM daily")
+    sql_file = tmp_path / "q.sql"
+    sql_file.write_text("SELECT * FROM daily_report")
+    monkeypatch.setattr(H, "DEFAULT_SQL_PATH", str(sql_file))
     monkeypatch.setenv("DEFAULT_RECIPIENTS", "default@x.com")
     monkeypatch.setenv("DEFAULT_SUBJECT", "Default subject")
     cfg = load_config({
