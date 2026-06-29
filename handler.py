@@ -1,8 +1,10 @@
 import csv
 import io
+import os
 import re
 import secrets
 import string
+from dataclasses import dataclass
 
 import pyzipper
 
@@ -51,3 +53,47 @@ def make_zip(csv_bytes: bytes, filename: str, password: str) -> bytes:
         zf.setpassword(password.encode("utf-8"))
         zf.writestr(filename, csv_bytes)
     return buf.getvalue()
+
+
+@dataclass
+class Config:
+    sql: str
+    recipients: list
+    cc: list
+    subject: str
+    body: str
+    sender: str
+    secret_name: str
+    region: str
+    csv_filename: str
+
+
+def _as_list(value):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [p.strip() for p in value.split(",") if p.strip()]
+    return list(value)
+
+
+def load_config(event: dict) -> Config:
+    sql = event.get("sql")
+    if not sql or not str(sql).strip():
+        raise ValueError("event.sql is required")
+    recipients = event.get("recipients")
+    if not recipients or not isinstance(recipients, list):
+        raise ValueError("event.recipients must be a non-empty list")
+
+    cc = _as_list(event["cc"]) if event.get("cc") else _as_list(os.environ.get("DEFAULT_CC"))
+    return Config(
+        sql=sql,
+        recipients=recipients,
+        cc=cc,
+        subject=event.get("subject") or "SQL query results",
+        body=event.get("body")
+        or "Please find the attached results. The password follows in a separate email.",
+        sender=os.environ["SES_SENDER"],
+        secret_name=os.environ["DB_SECRET_NAME"],
+        region=os.environ.get("AWS_REGION", "us-east-1"),
+        csv_filename=os.environ.get("CSV_FILENAME", "report.csv"),
+    )

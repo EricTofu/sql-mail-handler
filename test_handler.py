@@ -3,7 +3,7 @@ import io
 import pytest
 import pyzipper
 
-from handler import gen_password, guard_select, make_zip, to_csv
+from handler import gen_password, guard_select, load_config, make_zip, to_csv
 
 
 @pytest.mark.parametrize("sql", [
@@ -65,3 +65,44 @@ def test_make_zip_wrong_password_fails():
         zf.setpassword(b"wrong")
         with pytest.raises(Exception):
             zf.read("report.csv")
+
+
+def _base_env(monkeypatch):
+    monkeypatch.setenv("DB_SECRET_NAME", "db/creds")
+    monkeypatch.setenv("SES_SENDER", "reports@example.com")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+
+
+def test_load_config_happy(monkeypatch):
+    _base_env(monkeypatch)
+    cfg = load_config({"sql": "SELECT 1", "recipients": ["a@x.com"]})
+    assert cfg.sql == "SELECT 1"
+    assert cfg.recipients == ["a@x.com"]
+    assert cfg.sender == "reports@example.com"
+    assert cfg.secret_name == "db/creds"
+    assert cfg.csv_filename == "report.csv"
+    assert cfg.cc == []
+
+
+def test_load_config_default_cc_and_string_cc(monkeypatch):
+    _base_env(monkeypatch)
+    monkeypatch.setenv("DEFAULT_CC", "ops@x.com, mgr@x.com")
+    cfg = load_config({"sql": "SELECT 1", "recipients": ["a@x.com"]})
+    assert cfg.cc == ["ops@x.com", "mgr@x.com"]
+    cfg2 = load_config({"sql": "SELECT 1", "recipients": ["a@x.com"], "cc": "one@x.com"})
+    assert cfg2.cc == ["one@x.com"]
+
+
+def test_load_config_requires_sql_and_recipients(monkeypatch):
+    _base_env(monkeypatch)
+    with pytest.raises(ValueError):
+        load_config({"recipients": ["a@x.com"]})
+    with pytest.raises(ValueError):
+        load_config({"sql": "SELECT 1", "recipients": []})
+
+
+def test_load_config_requires_env(monkeypatch):
+    monkeypatch.delenv("SES_SENDER", raising=False)
+    monkeypatch.setenv("DB_SECRET_NAME", "db/creds")
+    with pytest.raises(KeyError):
+        load_config({"sql": "SELECT 1", "recipients": ["a@x.com"]})
