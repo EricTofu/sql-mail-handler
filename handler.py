@@ -6,6 +6,9 @@ import re
 import secrets
 import string
 from dataclasses import dataclass
+from email.mime.application import MIMEApplication
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 
 import boto3
 import pg8000.dbapi
@@ -125,3 +128,44 @@ def run_query(creds: dict, sql: str):
         return columns, rows
     finally:
         conn.close()
+
+
+SES_MAX_BYTES = 10 * 1024 * 1024
+
+
+def send_zip_email(client, config: Config, zip_bytes: bytes) -> None:
+    if len(zip_bytes) > SES_MAX_BYTES:
+        raise ValueError(
+            f"zip is {len(zip_bytes)} bytes, exceeds SES limit of {SES_MAX_BYTES}"
+        )
+    msg = MIMEMultipart()
+    msg["Subject"] = config.subject
+    msg["From"] = config.sender
+    msg["To"] = ", ".join(config.recipients)
+    if config.cc:
+        msg["Cc"] = ", ".join(config.cc)
+    msg.attach(MIMEText(config.body))
+    part = MIMEApplication(zip_bytes, _subtype="zip")
+    part.add_header(
+        "Content-Disposition", "attachment", filename=f"{config.csv_filename}.zip"
+    )
+    msg.attach(part)
+    client.send_raw_email(
+        Source=config.sender,
+        Destinations=list(config.recipients) + list(config.cc),
+        RawMessage={"Data": msg.as_string()},
+    )
+
+
+def send_password_email(client, config: Config, password: str) -> None:
+    # Text-only message: a plain MIMEText (not multipart) so the body is the
+    # message payload directly.
+    msg = MIMEText(f"The password for the attached zip is:\n\n{password}\n")
+    msg["Subject"] = f"{config.subject} — password"
+    msg["From"] = config.sender
+    msg["To"] = ", ".join(config.recipients)
+    client.send_raw_email(
+        Source=config.sender,
+        Destinations=list(config.recipients),
+        RawMessage={"Data": msg.as_string()},
+    )
