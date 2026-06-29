@@ -1,9 +1,19 @@
 import io
+import json
 
+import boto3
 import pytest
 import pyzipper
+from moto import mock_aws
 
-from handler import gen_password, guard_select, load_config, make_zip, to_csv
+from handler import (
+    gen_password,
+    get_db_creds,
+    guard_select,
+    load_config,
+    make_zip,
+    to_csv,
+)
 
 
 @pytest.mark.parametrize("sql", [
@@ -106,3 +116,11 @@ def test_load_config_requires_env(monkeypatch):
     monkeypatch.setenv("DB_SECRET_NAME", "db/creds")
     with pytest.raises(KeyError):
         load_config({"sql": "SELECT 1", "recipients": ["a@x.com"]})
+
+
+@mock_aws
+def test_get_db_creds():
+    client = boto3.client("secretsmanager", region_name="us-east-1")
+    secret = {"host": "h", "port": 5432, "dbname": "d", "user": "u", "password": "p"}
+    client.create_secret(Name="db/creds", SecretString=json.dumps(secret))
+    assert get_db_creds("db/creds", "us-east-1") == secret

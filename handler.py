@@ -1,11 +1,13 @@
 import csv
 import io
+import json
 import os
 import re
 import secrets
 import string
 from dataclasses import dataclass
 
+import boto3
 import pyzipper
 
 _FORBIDDEN = {
@@ -97,3 +99,9 @@ def load_config(event: dict) -> Config:
         region=os.environ.get("AWS_REGION", "us-east-1"),
         csv_filename=os.environ.get("CSV_FILENAME", "report.csv"),
     )
+
+
+def get_db_creds(secret_name: str, region: str) -> dict:
+    client = boto3.client("secretsmanager", region_name=region)
+    resp = client.get_secret_value(SecretId=secret_name)
+    return json.loads(resp["SecretString"])
