@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import string
+import tempfile
 from dataclasses import dataclass
 from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
@@ -13,7 +14,7 @@ from email.mime.text import MIMEText
 
 import boto3
 import pg8000.dbapi
-import pyzipper
+import pyminizip
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -56,13 +57,18 @@ def gen_password(length: int = 20) -> str:
 
 
 def make_zip(csv_bytes: bytes, filename: str, password: str) -> bytes:
-    buf = io.BytesIO()
-    with pyzipper.AESZipFile(
-        buf, "w", compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES
-    ) as zf:
-        zf.setpassword(password.encode("utf-8"))
-        zf.writestr(filename, csv_bytes)
-    return buf.getvalue()
+    # pyminizip only operates on files on disk, so stage the CSV and the
+    # resulting archive in a temp dir. The zip entry name is the basename of
+    # the source file, so write the CSV under `filename`.
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, os.path.basename(filename))
+        dst = os.path.join(tmp, "out.zip")
+        with open(src, "wb") as f:
+            f.write(csv_bytes)
+        # prefix=None keeps the entry at the archive root; level 5 = balanced.
+        pyminizip.compress(src, None, dst, password, 5)
+        with open(dst, "rb") as f:
+            return f.read()
 
 
 @dataclass

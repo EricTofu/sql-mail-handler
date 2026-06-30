@@ -1,10 +1,10 @@
 import io
 import json
+import zipfile
 from email import message_from_string
 
 import boto3
 import pytest
-import pyzipper
 from moto import mock_aws
 from unittest.mock import MagicMock, patch
 
@@ -73,17 +73,15 @@ def test_make_zip_opens_with_password():
     data = b"id,name\n1,alice\n"
     pw = "s3cret-PW"
     blob = make_zip(data, "report.csv", pw)
-    with pyzipper.AESZipFile(io.BytesIO(blob)) as zf:
-        zf.setpassword(pw.encode())
-        assert zf.read("report.csv") == data
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        assert zf.read("report.csv", pwd=pw.encode()) == data
 
 
 def test_make_zip_wrong_password_fails():
     blob = make_zip(b"x", "report.csv", "right")
-    with pyzipper.AESZipFile(io.BytesIO(blob)) as zf:
-        zf.setpassword(b"wrong")
+    with zipfile.ZipFile(io.BytesIO(blob)) as zf:
         with pytest.raises(Exception):
-            zf.read("report.csv")
+            zf.read("report.csv", pwd=b"wrong")
 
 
 def _base_env(monkeypatch):

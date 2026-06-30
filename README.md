@@ -16,7 +16,7 @@ event {sql, recipients, cc?, subject?, body?}
   → fetch DB creds from Secrets Manager
   → pg8000 connect (read-only session), run SELECT
   → results → CSV (with header)
-  → random password → pyzipper AES-256 zip
+  → random password → pyminizip password-protected zip
   → size check (zip must be < 10 MB, SES raw limit)
   → SES email #1: zip attachment → recipients (+cc)
   → SES email #2: password → recipients (no cc)
@@ -95,15 +95,17 @@ All commands run in containers via the `Makefile`:
 
 ```bash
 make test         # build the uv image and run pytest
-make build        # produce dist/function.zip (handler + pg8000 + pyzipper)
+make build        # produce dist/function.zip (handler + pg8000 + pyminizip)
 make tf-init      # terraform init   (in infra/, via container)
 make tf-validate  # terraform validate
 make tf-plan      # terraform plan
 make tf-apply     # terraform apply
 ```
 
-`boto3` is provided by the Lambda runtime, so only `pg8000` and `pyzipper`
-are bundled into the deployment zip.
+`boto3` is provided by the Lambda runtime, so only `pg8000` and `pyminizip`
+are bundled into the deployment zip. `pyminizip` is a C extension with no
+prebuilt wheels, so it is compiled from source inside the Linux x86_64 build
+container to match the Lambda runtime.
 
 ## Deploy
 
@@ -117,6 +119,6 @@ permissions, and wires the environment variables.
 
 ## Dependencies
 
-- Runtime: `boto3` (AWS), `pg8000` (Postgres), `pyzipper` (AES zip).
+- Runtime: `boto3` (AWS), `pg8000` (Postgres), `pyminizip` (password-protected zip).
 - Dev/test: `pytest`, `moto`. Tests use moto for Secrets Manager and
   `unittest.mock` for the DB cursor and SES client — no AWS or Postgres needed.
