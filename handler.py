@@ -88,6 +88,18 @@ class Config:
 # be long and Lambda caps total environment size at 4 KB.
 DEFAULT_SQL_PATH = os.path.join(os.path.dirname(__file__), "default_query.sql")
 
+# Code-level defaults for the optional, environment-independent settings. The
+# event and DEFAULT_*/AWS_REGION env vars still override these; they are just
+# the final fallback, named here instead of inlined in load_config. Required
+# settings (SES_SENDER, DB_SECRET_NAME) intentionally have no default — they
+# must fail loudly if a deploy forgets them.
+DEFAULT_SUBJECT = "SQL query results"
+DEFAULT_BODY = (
+    "Please find the attached results. The password follows in a separate email."
+)
+DEFAULT_REGION = "us-east-1"
+DEFAULT_CSV_FILENAME = "report.csv"
+
 
 def _as_list(value):
     if value is None:
@@ -132,14 +144,14 @@ def load_config(event: dict) -> Config:
         cc=cc,
         subject=event.get("subject")
         or os.environ.get("DEFAULT_SUBJECT")
-        or "SQL query results",
+        or DEFAULT_SUBJECT,
         body=event.get("body")
         or os.environ.get("DEFAULT_BODY")
-        or "Please find the attached results. The password follows in a separate email.",
+        or DEFAULT_BODY,
         sender=os.environ["SES_SENDER"],
         secret_name=os.environ["DB_SECRET_NAME"],
-        region=os.environ.get("AWS_REGION", "us-east-1"),
-        csv_filename=os.environ.get("CSV_FILENAME", "report.csv"),
+        region=os.environ.get("AWS_REGION") or DEFAULT_REGION,
+        csv_filename=os.environ.get("CSV_FILENAME") or DEFAULT_CSV_FILENAME,
     )
 
 

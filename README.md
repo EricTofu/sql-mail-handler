@@ -61,6 +61,29 @@ event `{}` when `default_query.sql` and the `DEFAULT_*` env vars are set.
 
 ## Configuration
 
+### Where config lives (and why)
+
+Configuration is deliberately split three ways rather than consolidated into a
+single file:
+
+- **Scalar settings → Lambda environment variables** (`DEFAULT_RECIPIENTS`,
+  `DEFAULT_SUBJECT`, `DEFAULT_BODY`, `DEFAULT_CC`, `SES_SENDER`,
+  `DB_SECRET_NAME`, `AWS_REGION`, `CSV_FILENAME`). These are set in Terraform,
+  so they can be retuned — or differ between dev/prod — using the *same*
+  deployment artifact, with no code rebuild.
+- **The default SQL → bundled `default_query.sql` file**. Lambda caps total
+  environment size at 4 KB, and queries are long and multiline, so the SQL
+  doesn't belong in an env var. Editing it requires a rebuild (`make build`).
+- **Secrets → Secrets Manager** (DB credentials). Env vars are stored in
+  plaintext and readable by anyone with `lambda:GetFunctionConfiguration`, so
+  credentials never go there.
+
+Putting the scalar settings in a bundled file instead would be a regression: it
+would force a rebuild-and-redeploy just to change a recipient or sender. If you
+ever need config to change at runtime with no redeploy, or it outgrows the 4 KB
+env limit, reach for **SSM Parameter Store** or **AppConfig** fetched at cold
+start — not a bundled file (which still requires a redeploy).
+
 ### Environment variables (Lambda config)
 
 | Variable         | Required | Description                                  |
