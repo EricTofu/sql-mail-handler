@@ -19,6 +19,7 @@ from handler import (
     load_config,
     make_zip,
     run_query,
+    send_no_data_email,
     send_password_email,
     send_zip_email,
     to_csv,
@@ -241,14 +242,35 @@ def test_send_zip_email_rejects_oversize():
     client.send_raw_email.assert_not_called()
 
 
-def test_send_password_email_recipients_only_no_cc():
+def test_send_password_email_includes_cc():
     client = MagicMock()
     send_password_email(client, _cfg(), "pw123")
+    kwargs = client.send_raw_email.call_args.kwargs
+    assert set(kwargs["Destinations"]) == {"a@x.com", "c@x.com"}
+    msg = message_from_string(kwargs["RawMessage"]["Data"])
+    assert msg["Cc"] == "c@x.com"
+    assert "pw123" in msg.get_payload(decode=True).decode()
+
+
+def test_send_password_email_no_cc_when_empty():
+    client = MagicMock()
+    send_password_email(client, _cfg(cc=[]), "pw123")
     kwargs = client.send_raw_email.call_args.kwargs
     assert kwargs["Destinations"] == ["a@x.com"]
     msg = message_from_string(kwargs["RawMessage"]["Data"])
     assert msg["Cc"] is None
-    assert "pw123" in msg.get_payload(decode=True).decode()
+
+
+def test_send_no_data_email_to_recipients_and_cc():
+    client = MagicMock()
+    send_no_data_email(client, _cfg())
+    kwargs = client.send_raw_email.call_args.kwargs
+    assert set(kwargs["Destinations"]) == {"a@x.com", "c@x.com"}
+    msg = message_from_string(kwargs["RawMessage"]["Data"])
+    assert msg["Subject"] == "Report"  # subject unchanged
+    assert msg["Cc"] == "c@x.com"
+    body = msg.get_payload(decode=True).decode()
+    assert "no rows" in body
 
 
 def test_lambda_handler_happy(monkeypatch):
@@ -267,6 +289,26 @@ def test_lambda_handler_happy(monkeypatch):
     out = H.lambda_handler({"sql": "SELECT id FROM t", "recipients": ["a@x.com"]})
     assert out == {"status": "ok", "rows": 2}
     assert len(sent) == 2  # zip email + password email
+
+
+def test_lambda_handler_no_rows_sends_notice_only(monkeypatch):
+    monkeypatch.setenv("DB_SECRET_NAME", "db/creds")
+    monkeypatch.setenv("SES_SENDER", "from@x.com")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+
+    monkeypatch.setattr(H, "get_db_creds", lambda *a, **k: {"host": "h"})
+    monkeypatch.setattr(H, "run_query", lambda *a, **k: (["id"], []))
+
+    sent = []
+    fake_ses = MagicMock()
+    fake_ses.send_raw_email.side_effect = lambda **kw: sent.append(kw)
+    monkeypatch.setattr(H.boto3, "client", lambda *a, **k: fake_ses)
+
+    out = H.lambda_handler({"sql": "SELECT id FROM t", "recipients": ["a@x.com"]})
+    assert out == {"status": "ok", "rows": 0}
+    assert len(sent) == 1  # single no-data notice, no zip or password email
+    body = message_from_string(sent[0]["RawMessage"]["Data"]).get_payload(decode=True)
+    assert "no rows" in body.decode()
 
 
 def test_lambda_handler_reraises_on_bad_sql(monkeypatch):

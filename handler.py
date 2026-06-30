@@ -100,6 +100,9 @@ DEFAULT_BODY = (
 DEFAULT_REGION = "us-east-1"
 DEFAULT_CSV_FILENAME = "report.csv"
 
+# Body of the notice sent when a query returns zero rows (no zip, no password).
+NO_DATA_BODY = "The query returned no rows; there is nothing to send.\n"
+
 
 def _as_list(value):
     if value is None:
@@ -209,14 +212,33 @@ def send_zip_email(client, config: Config, zip_bytes: bytes) -> None:
 
 def send_password_email(client, config: Config, password: str) -> None:
     # Text-only message: a plain MIMEText (not multipart) so the body is the
-    # message payload directly.
+    # message payload directly. Sent to recipients and cc, mirroring the zip
+    # email audience so cc can open the attachment too.
     msg = MIMEText(f"The password for the attached zip is:\n\n{password}\n")
     msg["Subject"] = f"{config.subject} — password"
     msg["From"] = config.sender
     msg["To"] = ", ".join(config.recipients)
+    if config.cc:
+        msg["Cc"] = ", ".join(config.cc)
     client.send_raw_email(
         Source=config.sender,
-        Destinations=list(config.recipients),
+        Destinations=list(config.recipients) + list(config.cc),
+        RawMessage={"Data": msg.as_string()},
+    )
+
+
+def send_no_data_email(client, config: Config) -> None:
+    # Plain-text notice sent to recipients and cc when the query returns no
+    # rows. Subject is unchanged; only the body says there was nothing to send.
+    msg = MIMEText(NO_DATA_BODY)
+    msg["Subject"] = config.subject
+    msg["From"] = config.sender
+    msg["To"] = ", ".join(config.recipients)
+    if config.cc:
+        msg["Cc"] = ", ".join(config.cc)
+    client.send_raw_email(
+        Source=config.sender,
+        Destinations=list(config.recipients) + list(config.cc),
         RawMessage={"Data": msg.as_string()},
     )
 
@@ -227,10 +249,16 @@ def lambda_handler(event: dict, context=None) -> dict:
         guard_select(config.sql)
         creds = get_db_creds(config.secret_name, config.region)
         columns, rows = run_query(creds, config.sql)
+        ses = boto3.client("ses", region_name=config.region)
+        if not rows:
+            # Nothing to attach: send a plain notice instead of an empty,
+            # password-protected zip plus a confusing password email.
+            send_no_data_email(ses, config)
+            logger.info("no rows; sent no-data notice recipients=%s", config.recipients)
+            return {"status": "ok", "rows": 0}
         csv_bytes = to_csv(columns, rows)
         password = gen_password()
         zip_bytes = make_zip(csv_bytes, config.csv_filename, password)
-        ses = boto3.client("ses", region_name=config.region)
         send_zip_email(ses, config, zip_bytes)
         send_password_email(ses, config, password)
         logger.info("sent report: rows=%d recipients=%s", len(rows), config.recipients)

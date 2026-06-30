@@ -15,11 +15,12 @@ event {sql, recipients, cc?, subject?, body?}
   → SELECT-only guard on sql
   → fetch DB creds from Secrets Manager
   → pg8000 connect (read-only session), run SELECT
+  → 0 rows? → SES plain "no data" notice → recipients (+cc); return rows: 0
   → results → CSV (with header)
   → random password → pyminizip password-protected zip
   → size check (zip must be < 10 MB, SES raw limit)
   → SES email #1: zip attachment → recipients (+cc)
-  → SES email #2: password → recipients (no cc)
+  → SES email #2: password → recipients (+cc)
   → return {"status": "ok", "rows": N}
 ```
 
@@ -47,7 +48,7 @@ still errors if neither the event nor the environment supplies `sql` or
 |--------------|----------------|----------------------------|----------------------------------------------------|
 | `sql`        | `sql`          | `default_query.sql` (file) | A single `SELECT` (or `WITH … SELECT`) statement.  |
 | `recipients` | `recipients`   | `DEFAULT_RECIPIENTS` (env) | List (event) or comma-separated (env). Both emails.|
-| `cc`         | `cc`           | `DEFAULT_CC` (env)         | String or list. Zip email only.                    |
+| `cc`         | `cc`           | `DEFAULT_CC` (env)         | String or list. Receives the zip, password, and no-data emails. |
 | `subject`    | `subject`      | `DEFAULT_SUBJECT` (env)    | Hardcoded fallback `"SQL query results"`.          |
 | `body`       | `body`         | `DEFAULT_BODY` (env)       | Hardcoded fallback notice about the password mail. |
 
